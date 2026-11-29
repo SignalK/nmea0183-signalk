@@ -39,11 +39,9 @@ Field Number:
 // sentence-level reject signal. A GLL sentence with status=A but an
 // empty time field (seen in the wild from some GPS receivers that
 // lose the clock fix but keep position) used to be dropped entirely
-// — even though the position itself is valid. Now only `status=V`
-// (explicit data-invalid) or an unparseable position drops the
-// sentence; otherwise we emit `navigation.position` (possibly null)
-// and fall back to the tag timestamp when the NMEA time field is
-// missing.
+// — even though the position itself is valid. An explicit `status=V`
+// emits a null position to clear the previous fix (#56), even when the
+// coordinate fields are empty. Missing time falls back to the tag timestamp.
 
 const GLL: HookFn = function (
   input: ParserInput,
@@ -51,9 +49,8 @@ const GLL: HookFn = function (
 ): Delta | null {
   const { parts, tags } = input
 
-  if (typeof parts[5] === 'string' && parts[5].toLowerCase() === 'v') {
-    return null
-  }
+  const isInvalid =
+    typeof parts[5] === 'string' && parts[5].toLowerCase() === 'v'
 
   const rawTime = parts[4]
   const time =
@@ -74,11 +71,12 @@ const GLL: HookFn = function (
   // but falls out of range (malformed bytes in the field) stays a delta
   // with `value: null`, preserving the existing "invalid lat/lng"
   // behaviour.
-  if (latitude === null && longitude === null) {
+  if (!isInvalid && latitude === null && longitude === null) {
     return null
   }
 
   const position =
+    !isInvalid &&
     latitude !== null &&
     longitude !== null &&
     utils.isValidPosition(latitude, longitude)
