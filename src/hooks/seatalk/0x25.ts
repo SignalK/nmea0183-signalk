@@ -43,7 +43,7 @@ const S25: HookFn = function (
   var pathValues = []
 
   pathValues.push({
-    path: 'navigation.trip',
+    path: 'navigation.trip.log',
     value: utils.transform(utils.float(trip), 'nm', 'm')
   })
 

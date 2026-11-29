@@ -187,7 +187,7 @@ describe('seatalk', () => {
       const delta = new Parser().parse(fullSentence) as any
       delta.updates[0]!.values.should.containItemWithProperty(
         'path',
-        'navigation.trip'
+        'navigation.trip.log'
       )
       delta.updates[0]!.values[0]!.value.should.be.closeTo(
         2674917.68225763,
@@ -225,7 +225,7 @@ describe('seatalk', () => {
       const delta = new Parser().parse(fullSentence) as any
       delta.updates[0]!.values.should.containItemWithProperty(
         'path',
-        'navigation.trip'
+        'navigation.trip.log'
       )
       delta.updates[0]!.values[0]!.value.should.be.closeTo(2665750.28, 0.5)
       delta.updates[0]!.values.should.containItemWithProperty(
