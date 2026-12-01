@@ -22,7 +22,11 @@ import type {
   ParserInput,
   ParserSession
 } from '../types'
-import { forgetDscPosition, rememberDscPosition } from './dscSession'
+import {
+  forgetDscPosition,
+  isMmsiField,
+  rememberDscPosition
+} from './dscSession'
 import Debug from 'debug'
 const debug = Debug('signalk-parser-nmea0183/DSC')
 function parsePosition(line: string): { longitude: number; latitude: number } {
@@ -94,13 +98,6 @@ function natureOfDistress(code: string | undefined): string {
   }
 }
 
-// A DSC address field holds the 9-digit MMSI, normally followed by a
-// trailing zero: "3380400790" is MMSI 338040079. Anything else cannot name a
-// vessel and would produce a malformed context.
-function isMmsiField(field: string | undefined): field is string {
-  return /^\d{9,10}$/.test(field ?? '')
-}
-
 const DSC: HookFn = function (
   input: ParserInput,
   session: ParserSession
@@ -154,6 +151,11 @@ const DSC: HookFn = function (
       break
 
     case '08': // * 108 = safety
+      // Individual ship-position reports also use the safety category.
+      if (parts[0] === '20' && parts[3] === '21') {
+        handled = true
+        get_position = true
+      }
       break
     case '10': // * 110 = urgency
       break

@@ -36,23 +36,35 @@ const MWV: HookFn = function (
 ): Delta | null {
   const { parts, tags } = input
 
-  if (!parts[4]! || parts[4]!.toUpperCase() !== 'A') {
+  const status = parts[4]?.toUpperCase()
+  if (status !== 'A' && status !== 'V') {
     return null
   }
 
-  const wsu: UnitFormat = WIND_SPEED_UNITS[parts[3]!.toUpperCase()] ?? 'ms'
+  const reference = parts[1]?.toUpperCase()
+  // An invalid reading clears only the wind reference identified by the sensor.
+  if (status === 'V' && reference !== 'R' && reference !== 'T') {
+    return null
+  }
 
-  const rawAngleDeg = utils.floatOrNull(parts[0]!)
+  const rawAngleDeg = status === 'V' ? null : utils.floatOrNull(parts[0]!)
   const angle =
     rawAngleDeg === null
       ? null
       : utils.transform(convertToWindAngle(rawAngleDeg), 'deg', 'rad')
-  const speed = utils.transformOrNull(parts[2]!, wsu, 'ms')
+  const speed =
+    status === 'V'
+      ? null
+      : utils.transformOrNull(
+          parts[2]!,
+          WIND_SPEED_UNITS[parts[3]!.toUpperCase()] ?? 'ms',
+          'ms'
+        )
 
-  const valueType = parts[1]!.toUpperCase() === 'R' ? 'Apparent' : 'True'
-  const angleType = parts[1]!.toUpperCase() === 'R' ? 'Apparent' : 'TrueWater'
+  const valueType = reference === 'R' ? 'Apparent' : 'True'
+  const angleType = reference === 'R' ? 'Apparent' : 'TrueWater'
 
-  if (angle === null && speed === null) {
+  if (status === 'A' && angle === null && speed === null) {
     return null
   }
 

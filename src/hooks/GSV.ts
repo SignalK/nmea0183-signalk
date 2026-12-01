@@ -125,9 +125,11 @@ const GSV: HookFn = function (
   session: ParserSession
 ): Delta | null {
   const { id, parts, tags, talker } = input
+  const sentenceNumber = Number(parts[SENTENCE_NUMBER]!)
 
   let gsvData = session['gsvData'] as GsvAccumulator | undefined
-  if (!gsvData) {
+  // A new cycle supersedes any incomplete report, including its GNSS metadata.
+  if (!gsvData || sentenceNumber === 1) {
     const numberOfSentences = Number(parts[NUMBER_OF_SENTENCES]!)
     if (
       !Number.isInteger(numberOfSentences) ||
@@ -135,6 +137,7 @@ const GSV: HookFn = function (
       numberOfSentences > MAX_SENTENCES
     ) {
       debug(`Ignoring a group of ${parts[NUMBER_OF_SENTENCES]} sentences`)
+      delete session['gsvData']
       return null
     }
     gsvData = {
@@ -147,7 +150,7 @@ const GSV: HookFn = function (
     session['gsvData'] = gsvData
   }
 
-  if (Number(parts[SENTENCE_NUMBER]!) !== gsvData.nextSentenceNumber) {
+  if (sentenceNumber !== gsvData.nextSentenceNumber) {
     debug(
       `Expected sentence number to be ${gsvData.nextSentenceNumber} but got ${parts}`
     )
@@ -178,7 +181,7 @@ const GSV: HookFn = function (
     }
   }
 
-  if (Number(parts[SENTENCE_NUMBER]!) === gsvData.numberOfSentences) {
+  if (sentenceNumber === gsvData.numberOfSentences) {
     delete session['gsvData']
     delete gsvData.nextSentenceNumber
     delete gsvData.numberOfSentences
