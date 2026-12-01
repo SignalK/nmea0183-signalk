@@ -139,27 +139,20 @@ describe('VDM', function () {
     delta.context.should.equal('vessels.urn:mrn:imo:mmsi:244670316')
   })
 
-  it("Unavailable values don't convert", () => {
+  it('Unavailable speed, course and heading emit null', () => {
     const delta = new Parser().parse(
       '!AIVDM,1,1,,A,33@nwqwP?w<ovH0kOqP>4?wp0000,0*0B\n'
     ) as any
     delta.context.should.equal('vessels.urn:mrn:imo:mmsi:219004903')
-
-    should.not.exist(
-      delta.updates[0]!.values.find((pv: any) => {
-        return pv.path === 'navigation.headingTrue'
-      })
-    )
-    should.not.exist(
-      delta.updates[0]!.values.find((pv: any) => {
-        return pv.path === 'navigation.courseOverGroundTrue'
-      })
-    )
-    should.not.exist(
-      delta.updates[0]!.values.find((pv: any) => {
-        return pv.path === 'navigation.speedOverGround'
-      })
-    )
+    for (const path of [
+      'navigation.headingTrue',
+      'navigation.courseOverGroundTrue',
+      'navigation.speedOverGround'
+    ]) {
+      const value = delta.updates[0].values.find((pv: any) => pv.path === path)
+      should.exist(value)
+      should.equal(value.value, null)
+    }
     // rot=-128 (no turn information) must not emit a rateOfTurn
     should.not.exist(
       delta.updates[0]!.values.find((pv: any) => {

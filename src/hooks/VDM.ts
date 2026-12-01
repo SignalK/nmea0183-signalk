@@ -216,24 +216,26 @@ const VDM: HookFn = function (
     })
   }
 
-  if (typeof data.sog != 'undefined' && data.sog != 102.3) {
+  // Explicit AIS "not available" values clear earlier readings.
+  // Absent fields (e.g. in a static voyage report) must not clear them.
+  if (typeof data.sog != 'undefined') {
     values.push({
       path: 'navigation.speedOverGround',
-      value: utils.transform(data.sog, 'knots', 'ms')
+      value: data.sog == 102.3 ? null : utils.transform(data.sog, 'knots', 'ms')
     })
   }
 
-  if (typeof data.cog != 'undefined' && data.cog != 360) {
+  if (typeof data.cog != 'undefined') {
     values.push({
       path: 'navigation.courseOverGroundTrue',
-      value: utils.transform(data.cog, 'deg', 'rad')
+      value: data.cog == 360 ? null : utils.transform(data.cog, 'deg', 'rad')
     })
   }
 
-  if (typeof data.hdg != 'undefined' && data.hdg != 511) {
+  if (typeof data.hdg != 'undefined') {
     values.push({
       path: 'navigation.headingTrue',
-      value: utils.transform(data.hdg, 'deg', 'rad')
+      value: data.hdg == 511 ? null : utils.transform(data.hdg, 'deg', 'rad')
     })
   }
 
