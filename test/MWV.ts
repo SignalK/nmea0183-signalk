@@ -1,9 +1,14 @@
 import Parser from '../src/lib'
+import * as utils from '@signalk/nmea0183-utilities'
 import * as chai from 'chai'
 import chaiHasItem from './helpers/chai-has-item'
 const should = chai.Should()
 
 chai.use(chaiHasItem as any)
+
+function sentence(fields: string): string {
+  return utils.appendChecksum(`$IIMWV,${fields}`)
+}
 
 describe('MWV', () => {
   it('True wind converts ok', () => {
@@ -60,5 +65,81 @@ describe('MWV', () => {
       (v: any) => v.path === 'environment.wind.speedTrue'
     ).value
     speed.should.be.closeTo(2.615, 0.01)
+  })
+
+  for (const [reference, speedPath, anglePath, otherSpeed, otherAngle] of [
+    ['R', 'speedApparent', 'angleApparent', 'speedTrue', 'angleTrueWater'],
+    ['T', 'speedTrue', 'angleTrueWater', 'speedApparent', 'angleApparent']
+  ] as const) {
+    it(`Clears invalid ${reference} readings and recovers without clearing other wind data`, () => {
+      const parser = new Parser()
+      const state: Record<string, unknown> = {}
+      const apply = (fields: string) => {
+        const delta = parser.parse(sentence(fields))
+        for (const update of delta?.updates ?? []) {
+          for (const { path, value } of update.values) {
+            state[path] = value
+          }
+        }
+      }
+      apply('090,R,12,M,A')
+      apply('090,T,12,M,A')
+      const initialAngle = state[`environment.wind.${anglePath}`] as number
+      initialAngle.should.be.closeTo(Math.PI / 2, 1e-8)
+      const expected: Record<string, number | null> = {
+        [`environment.wind.${speedPath}`]: 12,
+        [`environment.wind.${anglePath}`]: initialAngle,
+        [`environment.wind.${otherSpeed}`]: 12,
+        [`environment.wind.${otherAngle}`]: initialAngle
+      }
+      state.should.deep.equal(expected)
+
+      // Even plausible numeric fields are unusable when the sensor says V.
+      apply(`090,${reference},12,M,V`)
+      expected[`environment.wind.${speedPath}`] = null
+      expected[`environment.wind.${anglePath}`] = null
+      state.should.deep.equal(expected)
+      apply(`,${reference},,,V`)
+      state.should.deep.equal(expected)
+
+      apply(`270,${reference},8,M,A`)
+      expected[`environment.wind.${speedPath}`] = 8
+      expected[`environment.wind.${anglePath}`] = -initialAngle
+      state.should.deep.equal(expected)
+      apply(`0,${reference},0,M,A`)
+      expected[`environment.wind.${speedPath}`] = 0
+      expected[`environment.wind.${anglePath}`] = 0
+      state.should.deep.equal(expected)
+    })
+
+    it(`Emits explicit nulls for empty invalid ${reference} readings, including lower case`, () => {
+      for (const ref of [reference, reference.toLowerCase()]) {
+        const delta = new Parser().parse(sentence(`,${ref},,,v`))
+        should.exist(delta)
+        delta!.updates[0]!.values.should.deep.equal([
+          { path: `environment.wind.${speedPath}`, value: null },
+          { path: `environment.wind.${anglePath}`, value: null }
+        ])
+      }
+    })
+  }
+
+  it('Does not clear readings for missing/unknown status or an ambiguous invalid reference', () => {
+    for (const fields of [
+      '090,R,12,M,',
+      '090,T,12,M,X',
+      '090,,12,M,V',
+      '090,X,12,M,V',
+      ',R,,M,A',
+      ',T,,M,A'
+    ]) {
+      should.equal(new Parser().parse(sentence(fields)), null)
+    }
+  })
+
+  it('Rejects an invalid-status sentence with a damaged checksum', () => {
+    const valid = sentence('090,R,12,M,V')
+    const damaged = valid.slice(0, -2) + (valid.endsWith('00') ? '01' : '00')
+    ;(() => new Parser().parse(damaged)).should.throw('invalid')
   })
 })
