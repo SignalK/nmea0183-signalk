@@ -216,7 +216,7 @@ const VDM: HookFn = function (
     })
   }
 
-  // Explicit AIS "not available" values clear earlier readings (#56).
+  // Explicit AIS "not available" values clear earlier readings.
   // Absent fields (e.g. in a static voyage report) must not clear them.
   if (typeof data.sog != 'undefined') {
     values.push({
