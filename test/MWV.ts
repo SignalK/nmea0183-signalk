@@ -1,4 +1,5 @@
 import Parser from '../src/lib'
+import * as utils from '@signalk/nmea0183-utilities'
 import * as chai from 'chai'
 import chaiHasItem from './helpers/chai-has-item'
 const should = chai.Should()
@@ -6,13 +7,7 @@ const should = chai.Should()
 chai.use(chaiHasItem as any)
 
 function sentence(fields: string): string {
-  const body = `IIMWV,${fields}`
-  const checksum = [...body]
-    .reduce((sum, char) => sum ^ char.charCodeAt(0), 0)
-    .toString(16)
-    .toUpperCase()
-    .padStart(2, '0')
-  return `$${body}*${checksum}`
+  return utils.appendChecksum(`$IIMWV,${fields}`)
 }
 
 describe('MWV', () => {
