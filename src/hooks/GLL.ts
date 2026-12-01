@@ -38,12 +38,10 @@ Field Number:
 // IEC 61162-1 §7.2.3.4: null fields are a per-field marker, not a
 // sentence-level reject signal. A GLL sentence with status=A but an
 // empty time field (seen in the wild from some GPS receivers that
-// lose the clock fix but keep position) used to be dropped entirely
-// — even though the position itself is valid. Now only `status=V`
-// (explicit data-invalid) or an unparseable position drops the
-// sentence; otherwise we emit `navigation.position` (possibly null)
-// and fall back to the tag timestamp when the NMEA time field is
-// missing.
+// lose the clock fix but keep position) still carries a valid
+// position, so missing time falls back to the tag timestamp. An
+// explicit `status=V` emits a null position to clear the previous
+// fix, even when the coordinate fields are empty.
 
 const GLL: HookFn = function (
   input: ParserInput,
@@ -51,9 +49,8 @@ const GLL: HookFn = function (
 ): Delta | null {
   const { parts, tags } = input
 
-  if (typeof parts[5] === 'string' && parts[5].toLowerCase() === 'v') {
-    return null
-  }
+  const isInvalid =
+    typeof parts[5] === 'string' && parts[5].toLowerCase() === 'v'
 
   const rawTime = parts[4]
   const time =
@@ -74,11 +71,12 @@ const GLL: HookFn = function (
   // but falls out of range (malformed bytes in the field) stays a delta
   // with `value: null`, preserving the existing "invalid lat/lng"
   // behaviour.
-  if (latitude === null && longitude === null) {
+  if (!isInvalid && latitude === null && longitude === null) {
     return null
   }
 
   const position =
+    !isInvalid &&
     latitude !== null &&
     longitude !== null &&
     utils.isValidPosition(latitude, longitude)

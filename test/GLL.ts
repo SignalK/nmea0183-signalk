@@ -61,11 +61,13 @@ describe('GLL', () => {
     delta.updates[0]!.timestamp.slice(11, 19).should.equal('12:10:22')
   })
 
-  it('Returns null when status is V (invalid)', () => {
+  it('Emits a null position when status is V (invalid)', () => {
     const delta = new Parser().parse(
       '$GPGLL,5958.613,N,02325.928,E,121022,V,D*57'
     ) as any
-    should.equal(delta, null)
+    delta.updates[0].values.should.deep.equal([
+      { path: 'navigation.position', value: null }
+    ])
   })
 
   it('emits a UTC ISO timestamp on the host date for the sentence time', () => {

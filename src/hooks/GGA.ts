@@ -91,16 +91,20 @@ const GGA: HookFn = function (
     'Error'
   ]
 
+  const qualityIdx = utils.intOrNull(parts[5]!)
+  // Receivers may retain their last position and height with quality 0.
+  // Clear that fix explicitly rather than republishing it as usable data.
+  const noFix = qualityIdx === 0
   const latitude = coord(parts[1]!, parts[2]!)
   const longitude = coord(parts[3]!, parts[4]!)
   const position =
+    !noFix &&
     latitude !== null &&
     longitude !== null &&
     utils.isValidPosition(latitude, longitude)
       ? { latitude, longitude }
       : null
 
-  const qualityIdx = utils.intOrNull(parts[5]!)
   const methodQuality =
     qualityIdx !== null && qualityIdx >= 0 && qualityIdx < quality.length
       ? quality[qualityIdx]!
@@ -134,7 +138,7 @@ const GGA: HookFn = function (
           },
           {
             path: 'navigation.gnss.antennaAltitude',
-            value: utils.floatOrNull(parts[8]!)
+            value: noFix ? null : utils.floatOrNull(parts[8]!)
           },
           {
             path: 'navigation.gnss.horizontalDilution',
