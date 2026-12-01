@@ -70,7 +70,7 @@ const distressSentences: Record<string, string> = {
 }
 
 describe('DSC', () => {
-  it('Decodes the captured safety-category position report from #217', () => {
+  it('Decodes a safety-category ship-position report', () => {
     const delta = new Parser().parse(
       '$CDDSC,20,5031105200,08,21,26,2380814428,1800,,,B,E*77'
     ) as any
@@ -83,7 +83,7 @@ describe('DSC', () => {
     position.value.longitude.should.be.closeTo(144 + 28 / 60, 1e-10)
   })
 
-  it('Still decodes the captured routine report and following DSE from #217', () => {
+  it('Still decodes a routine position report and its following DSE', () => {
     const parser = new Parser()
     const delta = parser.parse(
       '$CDDSC,20,2359123590,00,21,26,0374102328,1042,,,B,E*71'
