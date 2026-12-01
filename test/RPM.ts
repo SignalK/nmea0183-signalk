@@ -15,6 +15,7 @@
  */
 
 import Parser from '../src/lib'
+import * as utils from '@signalk/nmea0183-utilities'
 import * as chai from 'chai'
 import chaiHasItem from './helpers/chai-has-item'
 chai.Should()
@@ -56,15 +57,10 @@ function rpmSentence(
   rpm: string,
   status: string
 ) {
-  const body = `IIRPM,${source},${number},${rpm},0.0,${status}`
-  const checksum = Array.from(body).reduce(
-    (value, character) => value ^ character.charCodeAt(0),
-    0
-  )
-  return `$${body}*${checksum.toString(16).toUpperCase().padStart(2, '0')}`
+  return utils.appendChecksum(`$IIRPM,${source},${number},${rpm},0.0,${status}`)
 }
 
-describe('RPM invalid readings (#56)', () => {
+describe('RPM invalid readings', () => {
   for (const [source, kind] of [
     ['E', 'engine'],
     ['S', 'shaft']
