@@ -38,10 +38,10 @@ Field Number:
 // IEC 61162-1 §7.2.3.4: null fields are a per-field marker, not a
 // sentence-level reject signal. A GLL sentence with status=A but an
 // empty time field (seen in the wild from some GPS receivers that
-// lose the clock fix but keep position) used to be dropped entirely
-// — even though the position itself is valid. An explicit `status=V`
-// emits a null position to clear the previous fix (#56), even when the
-// coordinate fields are empty. Missing time falls back to the tag timestamp.
+// lose the clock fix but keep position) still carries a valid
+// position, so missing time falls back to the tag timestamp. An
+// explicit `status=V` emits a null position to clear the previous
+// fix, even when the coordinate fields are empty.
 
 const GLL: HookFn = function (
   input: ParserInput,

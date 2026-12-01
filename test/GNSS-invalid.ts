@@ -1,13 +1,9 @@
+import * as utils from '@signalk/nmea0183-utilities'
 import { expect } from 'chai'
 import Parser from '../src/lib'
 
 function sentence(body: string): string {
-  const checksum = [...body]
-    .reduce((sum, char) => sum ^ char.charCodeAt(0), 0)
-    .toString(16)
-    .toUpperCase()
-    .padStart(2, '0')
-  return `$${body}*${checksum}`
+  return utils.appendChecksum(`$${body}`)
 }
 
 describe('GGA/GLL invalid fixes', () => {
