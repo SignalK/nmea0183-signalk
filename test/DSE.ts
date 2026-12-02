@@ -1,4 +1,5 @@
 import Parser from '../src/lib'
+import * as utils from '@signalk/nmea0183-utilities'
 import * as chai from 'chai'
 import chaiHasItem from './helpers/chai-has-item'
 const should = chai.Should()
@@ -98,5 +99,25 @@ describe('DSE', () => {
 
     const delta = parser.parse(dseExpansion) as any
     should.equal(delta, null)
+  })
+
+  // The positions are kept for as long as the connection lasts, so only the
+  // stations heard most recently are remembered: DSC calls from ever new
+  // stations must not grow the parser's memory without limit.
+  it('remembers the positions of the most recent stations only', () => {
+    const parser = new Parser()
+    for (let mmsi = 211000001; mmsi <= 211001000; mmsi++) {
+      parser.parse(
+        utils.appendChecksum(
+          `$CDDSC,20,${mmsi}0,00,21,26,0500000000,1902,,,B,E`
+        )
+      )
+    }
+    const expansion = (mmsi: number) =>
+      utils.appendChecksum(`$CDDSE,1,1,A,${mmsi}0,00,45894494`)
+
+    const latest = parser.parse(expansion(211001000)) as any
+    latest.context.should.equal('vessels.urn:mrn:imo:mmsi:211001000')
+    should.equal(parser.parse(expansion(211000001)), null)
   })
 })
