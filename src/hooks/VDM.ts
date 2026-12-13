@@ -198,6 +198,17 @@ const VDM: HookFn = function (
     return null
   }
 
+  // Area notices (IMO 8/1.22, USCG Geographic Notice 8/367.22) describe an
+  // area, not the transmitting station. The generic path below would turn
+  // them into a vessel carrying nothing but its MMSI, DAC and FI, so drop them.
+  if (
+    data.aistype === 8 &&
+    data.fid === 22 &&
+    (data.dac === 1 || data.dac === 367)
+  ) {
+    return null
+  }
+
   if (data.mmsi) {
     values.push({
       path: '',

@@ -359,6 +359,28 @@ describe('VDM', function () {
     )!.value.should.equal(10)
   })
 
+  // A NOAA right whale sighting notice (IMO area notice, 8/1.22) must not
+  // create a phantom vessel for the transmitting station.
+  it('IMO area notice (8/1.22) produces no delta', () => {
+    const delta = new Parser().parse(
+      '!AIVDM,1,1,0,B,803Ovrh0EPM0WB0h2l0MwJUi=6B4G9000aip8<2Bt2Hq2Qhp,0*01'
+    )
+    should.equal(delta, null)
+  })
+
+  // A USCG sea ice notice (Geographic Notice, 8/367.22) spread over two
+  // sentences must not create a phantom vessel either.
+  it('USCG geographic notice (8/367.22) produces no delta', () => {
+    const parser = new Parser()
+    should.equal(
+      parser.parse(
+        '!ANVDM,2,1,0,B,8h3Ovq1KmP@N<95=`2l01=dN<b7pGeP00000LL8PSV8RQ8cTs5H0LTHh477P,0*36'
+      ),
+      null
+    )
+    should.equal(parser.parse('!ANVDM,2,2,0,B,Rpus@000,0*46'), null)
+  })
+
   it('virtual aton converts ok', () => {
     const delta = new Parser().parse(
       '!AIVDM,1,1,,A,E02E340W6@1WPab3bPa200000000:uoH?9Ur000003v010,4*5C\n'
