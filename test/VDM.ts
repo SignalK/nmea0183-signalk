@@ -5,6 +5,22 @@ const should = chai.Should()
 
 chai.use(signalkSchema.chaiModule as any)
 import toFull from './toFull'
+import withClock from './helpers/with-clock'
+import {
+  aivdm,
+  binaryBroadcastHeader,
+  circle,
+  imoAreaNotice,
+  noticeHeader,
+  NOT_AVAILABLE_LON,
+  receivedAt,
+  rectangle,
+  relativePoints,
+  reservedShape,
+  sector,
+  zeroFilled
+} from './helpers/ais-area-notice'
+import type { BitField, NoticeHeader } from './helpers/ais-area-notice'
 
 const sentences = [
   '!AIVDM,2,1,0,A,53brRt4000010SG700iE@LE8@Tp4000000000153P615t0Ht0SCkjH4jC1C,0*25\n',
@@ -514,7 +530,372 @@ describe('VDM', function () {
       should.not.exist(notice.start)
       should.not.exist(notice.end)
       notice.text.should.equal('USCG_TEST')
-      notice.geometry.features.length.should.equal(0)
+      should.equal(notice.geometry, null)
+    })
+
+    it('active notice says so explicitly', () => {
+      const notice = valueAt(
+        parseAll([imoAreaNotice({ subareas: [circle(-70.5, 40, 0)] })]),
+        'notice'
+      )
+      notice.cancelled.should.equal(false)
+    })
+
+    describe('start year', () => {
+      const startAndEnd = (header: NoticeHeader, received?: string) => {
+        const sentence = imoAreaNotice({
+          ...header,
+          subareas: [circle(-70.5, 40, 0)]
+        })
+        const notice = valueAt(
+          parseAll([received ? receivedAt(received, sentence) : sentence]),
+          'notice'
+        )
+        return [notice.start, notice.end]
+      }
+
+      // A week-long notice issued just before new year and received after it
+      it('is last year for a notice received after new year', () => {
+        startAndEnd(
+          { month: 12, day: 30, hour: 0, minute: 0, duration: 7 * 1440 },
+          '2027-01-02T12:00:00Z'
+        ).should.deep.equal([
+          '2026-12-30T00:00:00.000Z',
+          '2027-01-06T00:00:00.000Z'
+        ])
+      })
+
+      // A seasonal notice, e.g. a right whale management area, in force
+      // from late autumn into the next year
+      it('is last year for a long notice started in November', () => {
+        startAndEnd(
+          { month: 11, day: 20, hour: 6, minute: 30, duration: 90 * 1440 },
+          '2027-01-15T08:00:00Z'
+        ).should.deep.equal([
+          '2026-11-20T06:30:00.000Z',
+          '2027-02-18T06:30:00.000Z'
+        ])
+      })
+
+      it('is next year for a notice announced before new year', () => {
+        startAndEnd(
+          { month: 1, day: 2, hour: 9, minute: 0, duration: 60 },
+          '2026-12-30T12:00:00Z'
+        ).should.deep.equal([
+          '2027-01-02T09:00:00.000Z',
+          '2027-01-02T10:00:00.000Z'
+        ])
+      })
+
+      it('is this year within the year', () => {
+        startAndEnd(
+          { month: 6, day: 1, hour: 0, minute: 0, duration: 60 },
+          '2027-06-03T00:00:00Z'
+        )[0].should.equal('2027-06-01T00:00:00.000Z')
+      })
+
+      it('uses the host clock without a tag block time', () => {
+        withClock('2027-01-02T12:00:00Z', () =>
+          startAndEnd({ month: 12, day: 30, hour: 0, minute: 0 })
+        )[0].should.equal('2026-12-30T00:00:00.000Z')
+      })
+
+      it('accepts 29 February in a leap year', () => {
+        startAndEnd(
+          { month: 2, day: 29, hour: 0, minute: 0 },
+          '2028-03-01T00:00:00Z'
+        )[0].should.equal('2028-02-29T00:00:00.000Z')
+      })
+
+      it('omits a 29 February start no nearby year has', () => {
+        startAndEnd(
+          { month: 2, day: 29, hour: 0, minute: 0 },
+          '2027-03-01T00:00:00Z'
+        ).should.deep.equal([undefined, undefined])
+      })
+
+      it('omits an impossible start date', () => {
+        startAndEnd(
+          { month: 2, day: 31, hour: 0, minute: 0 },
+          '2027-02-15T00:00:00Z'
+        ).should.deep.equal([undefined, undefined])
+      })
+
+      it('omits a start whose hour is not available', () => {
+        startAndEnd(
+          { month: 6, day: 1, hour: 24, minute: 0 },
+          '2027-06-03T00:00:00Z'
+        ).should.deep.equal([undefined, undefined])
+      })
+
+      it('has no end for an undefined duration', () => {
+        const [start, end] = startAndEnd(
+          { month: 6, day: 1, hour: 0, minute: 0, duration: 262143 },
+          '2027-06-03T00:00:00Z'
+        )
+        start.should.equal('2027-06-01T00:00:00.000Z')
+        should.not.exist(end)
+      })
+    })
+
+    describe('cancellation', () => {
+      const uscgHeaderOnly = (header: NoticeHeader) =>
+        aivdm([
+          ...binaryBroadcastHeader(3669732, 367, 22),
+          [1, 6], // message version
+          ...noticeHeader(header),
+          [0, 1], // advisement
+          [0, 2] // spare
+        ])
+
+      it('publishes a header-only cancellation (type 126)', () => {
+        const delta = parseAll([imoAreaNotice({ linkId: 29, type: 126 })])
+        delta.context.should.equal('areas.urn:mrn:imo:mmsi:003669739:29')
+        const notice = valueAt(delta, 'notice')
+        notice.linkId.should.equal(29)
+        notice.type.should.equal(126)
+        notice.cancelled.should.equal(true)
+        should.equal(notice.geometry, null)
+        should.not.exist(notice.start)
+        should.not.exist(notice.end)
+      })
+
+      it('publishes a header-only cancellation (duration 0)', () => {
+        const notice = valueAt(
+          parseAll([imoAreaNotice({ linkId: 29, duration: 0 })]),
+          'notice'
+        )
+        notice.type.should.equal(1)
+        notice.cancelled.should.equal(true)
+        should.equal(notice.geometry, null)
+      })
+
+      it('publishes a header-only USCG cancellation', () => {
+        const delta = parseAll([uscgHeaderOnly({ linkId: 30, type: 126 })])
+        delta.context.should.equal('areas.urn:mrn:imo:mmsi:003669732:30')
+        valueAt(delta, 'sensors.ais.designatedAreaCode').should.equal(367)
+        valueAt(delta, 'notice').cancelled.should.equal(true)
+      })
+
+      it('ignores a header-only notice that is not a cancellation', () => {
+        should.equal(parseAll([imoAreaNotice({ linkId: 29 })]), null)
+      })
+
+      it('ignores a cancellation without a linkage ID', () => {
+        // Without a linkage ID there is no way to tell which notice it cancels
+        should.equal(parseAll([imoAreaNotice({ linkId: 0, type: 126 })]), null)
+        should.equal(
+          parseAll([
+            imoAreaNotice({
+              linkId: 0,
+              duration: 0,
+              subareas: [circle(-70.5, 40, 0)]
+            })
+          ]),
+          null
+        )
+      })
+
+      it('cancels a notice that has sub-areas', () => {
+        const notice = valueAt(
+          parseAll([
+            imoAreaNotice({
+              linkId: 29,
+              type: 126,
+              subareas: [circle(1, 2, 0)]
+            })
+          ]),
+          'notice'
+        )
+        notice.cancelled.should.equal(true)
+        should.equal(notice.geometry, null)
+      })
+    })
+
+    describe('linkage ID not available', () => {
+      const contextOf = (subareas: BitField[][]) =>
+        parseAll([imoAreaNotice({ linkId: 0, subareas })]).context
+
+      it('keeps notices from one station apart', () => {
+        const first = contextOf([circle(-70.5, 40, 0)])
+        const second = contextOf([circle(-70.6, 40, 0)])
+        first.should.match(/^areas\.urn:mrn:imo:mmsi:003669739:0-[0-9a-f]{8}$/)
+        second.should.match(/^areas\.urn:mrn:imo:mmsi:003669739:0-[0-9a-f]{8}$/)
+        first.should.not.equal(second)
+      })
+
+      it('keeps a repeated notice under one context', () => {
+        contextOf([circle(-70.5, 40, 0)]).should.equal(
+          contextOf([circle(-70.5, 40, 0)])
+        )
+      })
+    })
+
+    describe('geometry', () => {
+      const featuresOf = (subareas: BitField[][]) =>
+        valueAt(parseAll([imoAreaNotice({ subareas })]), 'notice').geometry
+          .features
+      // Twice the signed area: positive for a counterclockwise ring
+      const signedArea = (ring: number[][]) =>
+        ring
+          .slice(1)
+          .reduce(
+            (sum, [x, y], i) => sum + (ring[i]![0]! * y! - x! * ring[i]![1]!),
+            0
+          )
+
+      it('keeps the anchor point for a polygon with too few points', () => {
+        const features = featuresOf([
+          circle(-70.5, 40, 0),
+          relativePoints('polygon', [[90, 1000]])
+        ])
+        features.length.should.equal(1)
+        features[0].geometry.should.deep.equal({
+          type: 'Point',
+          coordinates: [-70.5, 40]
+        })
+      })
+
+      it('keeps the anchor point for a polyline without points', () => {
+        const features = featuresOf([
+          circle(-70.5, 40, 0),
+          relativePoints('polyline', [])
+        ])
+        features.length.should.equal(1)
+        features[0].geometry.type.should.equal('Point')
+      })
+
+      it('replaces the anchor point by a valid polygon', () => {
+        const features = featuresOf([
+          circle(-70.5, 40, 0),
+          relativePoints('polygon', [
+            [90, 1000],
+            [0, 1000]
+          ])
+        ])
+        features.length.should.equal(1)
+        features[0].geometry.type.should.equal('Polygon')
+        features[0].geometry.coordinates[0].length.should.equal(4)
+      })
+
+      it('drops a zero-filled sub-area', () => {
+        const features = featuresOf([circle(-70.5, 40, 0), zeroFilled])
+        features.length.should.equal(1)
+        features[0].geometry.coordinates.should.deep.equal([-70.5, 40])
+      })
+
+      it('does not attach a polyline to an anchor before a position that is not available', () => {
+        const features = featuresOf([
+          circle(-70.5, 40, 0),
+          circle(NOT_AVAILABLE_LON, 40, 0),
+          relativePoints('polyline', [[90, 1000]])
+        ])
+        features.length.should.equal(1)
+        features[0].geometry.should.deep.equal({
+          type: 'Point',
+          coordinates: [-70.5, 40]
+        })
+      })
+
+      it('treats a sector with out of range bearings as a point', () => {
+        const features = featuresOf([sector(-70.5, 40, 5000, 511, 511)])
+        features.length.should.equal(1)
+        features[0].geometry.should.deep.equal({
+          type: 'Point',
+          coordinates: [-70.5, 40]
+        })
+      })
+
+      it('treats a rectangle without size or with an out of range orientation as a point', () => {
+        featuresOf([
+          rectangle(-70.5, 40, 0, 0, 0),
+          rectangle(-70.6, 40, 100, 100, 400)
+        ])
+          .map((feature: any) => feature.geometry)
+          .should.deep.equal([
+            { type: 'Point', coordinates: [-70.5, 40] },
+            { type: 'Point', coordinates: [-70.6, 40] }
+          ])
+      })
+
+      it('draws a rectangle without height as a line', () => {
+        const [line] = featuresOf([rectangle(-70.5, 40, 100, 0, 0)])
+        line.geometry.type.should.equal('LineString')
+        line.geometry.coordinates.length.should.equal(2)
+        line.geometry.coordinates[0].should.deep.equal([-70.5, 40])
+        line.geometry.coordinates[1][1].should.equal(40)
+      })
+
+      it('winds circle, sector and polygon rings counterclockwise', () => {
+        const features = featuresOf([
+          circle(-70.5, 40, 1000),
+          sector(-70.5, 41, 1000, 0, 90),
+          circle(-70.5, 42, 0),
+          // clockwise: north, then east, then back south
+          relativePoints('polygon', [
+            [0, 1000],
+            [90, 1000]
+          ])
+        ])
+        features.length.should.equal(3)
+        features.forEach((feature: any) => {
+          feature.geometry.type.should.equal('Polygon')
+          const ring = feature.geometry.coordinates[0]
+          ring[0].should.deep.equal(ring[ring.length - 1])
+          signedArea(ring).should.be.above(0)
+        })
+      })
+
+      it('rounds coordinates to 6 decimals', () => {
+        const features = featuresOf([
+          circle(-70.5, 40, 1000),
+          circle(-70.5, 42, 0),
+          relativePoints('polyline', [[33, 1234]])
+        ])
+        const coordinates = [
+          ...features[0].geometry.coordinates[0],
+          ...features[1].geometry.coordinates
+        ].flat()
+        coordinates.length.should.be.above(10)
+        coordinates.forEach((value: number) =>
+          value.should.equal(Math.round(value * 1e6) / 1e6)
+        )
+      })
+    })
+
+    it('does not read FI 22 of another DAC as an area notice', () => {
+      // ggencoder does not decode DAC 2 FI 22, so it is dropped like any
+      // other unknown binary broadcast
+      const header = aivdm([
+        ...binaryBroadcastHeader(3669739, 2, 22),
+        ...noticeHeader({ type: 126 })
+      ])
+      should.equal(parseAll([header]), null)
+    })
+
+    it('drops a notice with a reserved sub-area shape', () => {
+      should.equal(
+        parseAll([
+          imoAreaNotice({
+            linkId: 29,
+            type: 126,
+            subareas: [circle(-70.5, 40, 0), reservedShape]
+          })
+        ]),
+        null
+      )
+    })
+
+    it('drops a notice cut short inside its header', () => {
+      should.equal(
+        parseAll([
+          aivdm([
+            ...binaryBroadcastHeader(3669739, 1, 22),
+            ...noticeHeader({ type: 126 }).slice(0, 3)
+          ])
+        ]),
+        null
+      )
     })
   })
 

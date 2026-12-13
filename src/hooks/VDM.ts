@@ -188,7 +188,49 @@ type AisDecodeData = { valid: boolean } & Record<string, any>
 // under its own `areas.` context keyed on the source MMSI and message
 // linkage ID, with its geometry as a GeoJSON FeatureCollection in which all
 // relative positions are resolved to longitude/latitude.
+//
+// What consumers of the `notice` value need to know:
+// - `end` is `start` plus the duration. It is absent when the duration is
+//   undefined, which means the notice is in force until it is cancelled.
+//   Both are absent when the notice carries no valid start time.
+// - An expired notice stays in the tree, so filter on `end`.
+// - `cancelled` is true once the station cancels the notice (notice type 126
+//   or duration 0). A cancelled notice has no `start`, `end` or geometry
+//   (`geometry` is null), so filter on `cancelled` as well.
+// - A notice without a linkage ID (0) is keyed on a hash of its content
+//   instead. Such a notice cannot be updated or cancelled: a changed notice
+//   shows up as a new one and the old one stays until its `end`.
 type LonLat = [number, number]
+
+interface RelativePoint {
+  bearing: number
+  distance: number
+}
+
+// Sub-areas as ggencoder decodes them. `lon` and `lat` are absent when the
+// position is not available.
+type PositionedSubarea =
+  | { shape: 'circle'; lon?: number; lat?: number; radius: number }
+  | {
+      shape: 'rectangle'
+      lon?: number
+      lat?: number
+      east: number
+      north: number
+      orientation: number
+    }
+  | {
+      shape: 'sector'
+      lon?: number
+      lat?: number
+      radius: number
+      left: number
+      right: number
+    }
+type NoticeSubarea =
+  | PositionedSubarea
+  | { shape: 'polyline' | 'polygon'; points: RelativePoint[] }
+  | { shape: 'text'; text: string }
 
 interface NoticeFeature {
   type: 'Feature'
@@ -196,10 +238,31 @@ interface NoticeFeature {
   properties: Record<string, unknown>
 }
 
+interface NoticeHeader {
+  linkId: number
+  type: number
+  month?: number
+  day?: number
+  hour?: number
+  minute?: number
+  duration?: number // minutes, absent when undefined
+}
+
+const AREA_NOTICE_FID = 22
+const NOTICE_TYPE_CANCELLATION = 126
+
+const isAreaNotice = (data: AisDecodeData): boolean =>
+  data.aistype === 8 &&
+  data.fid === AREA_NOTICE_FID &&
+  (data.dac === 1 || data.dac === 367)
+
 const EARTH_RADIUS = 6371008.8
 const ARC_STEP = 5 // degrees between vertices when approximating arcs
 const toRad = (deg: number): number => (deg * Math.PI) / 180
 const toDeg = (rad: number): number => (rad * 180) / Math.PI
+// 6 decimals are about 0.1 m, well below the precision of a notice position
+const round6 = (value: number): number => Math.round(value * 1e6) / 1e6
+const rounded = ([lon, lat]: LonLat): LonLat => [round6(lon), round6(lat)]
 
 // Distances and bearings between notice points are rhumb lines
 // (USCG Geographic Notice usage note 14)
@@ -235,13 +298,24 @@ function arc(center: LonLat, radius: number, from: number, to: number) {
   return points
 }
 
+// RFC 7946 section 3.1.6: a polygon exterior ring is counterclockwise
+function counterclockwise(ring: LonLat[]): LonLat[] {
+  let doubleArea = 0
+  for (let i = 1; i < ring.length; i++) {
+    const [x0, y0] = ring[i - 1]!
+    const [x1, y1] = ring[i]!
+    doubleArea += x0 * y1 - x1 * y0
+  }
+  return doubleArea < 0 ? [...ring].reverse() : ring
+}
+
 const pointFeature = (
   shape: string,
   position: LonLat,
   properties: Record<string, unknown> = {}
 ): NoticeFeature => ({
   type: 'Feature',
-  geometry: { type: 'Point', coordinates: position },
+  geometry: { type: 'Point', coordinates: rounded(position) },
   properties: { shape, ...properties }
 })
 
@@ -250,174 +324,321 @@ const shapeFeature = (
   type: 'LineString' | 'Polygon',
   points: LonLat[],
   properties: Record<string, unknown> = {}
-): NoticeFeature => ({
-  type: 'Feature',
-  geometry: { type, coordinates: type === 'Polygon' ? [points] : points },
-  properties: { shape, ...properties }
-})
+): NoticeFeature => {
+  const coordinates = points.map(rounded)
+  return {
+    type: 'Feature',
+    geometry: {
+      type,
+      coordinates:
+        type === 'Polygon' ? [counterclockwise(coordinates)] : coordinates
+    },
+    properties: { shape, ...properties }
+  }
+}
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function areaNoticeGeometry(subareas: any[]) {
+function subareaPosition(area: PositionedSubarea): LonLat | undefined {
+  if (area.lon === undefined || area.lat === undefined) {
+    return undefined
+  }
+  // Some stations pad a message with sub-areas whose bits are all zero,
+  // which decode as a point at 0,0
+  if (
+    area.shape === 'circle' &&
+    area.radius === 0 &&
+    area.lon === 0 &&
+    area.lat === 0
+  ) {
+    return undefined
+  }
+  return [area.lon, area.lat]
+}
+
+// The shape of a circle, rectangle or sector, or undefined when it
+// collapses to its position: no size, or a bearing out of range (0-359)
+function positionedShape(
+  area: PositionedSubarea,
+  position: LonLat
+): NoticeFeature | undefined {
+  switch (area.shape) {
+    case 'circle': {
+      if (area.radius === 0) {
+        return undefined
+      }
+      const ring = arc(position, area.radius, 0, 360)
+      ring[ring.length - 1] = ring[0]!
+      return shapeFeature('circle', 'Polygon', ring, {
+        center: rounded(position),
+        radius: area.radius
+      })
+    }
+    case 'rectangle': {
+      if (area.orientation >= 360 || (area.east === 0 && area.north === 0)) {
+        return undefined
+      }
+      const properties = {
+        east: area.east,
+        north: area.north,
+        orientation: area.orientation
+      }
+      const southEast = rhumbDestination(
+        position,
+        90 + area.orientation,
+        area.east
+      )
+      const northWest = rhumbDestination(position, area.orientation, area.north)
+      if (area.east === 0 || area.north === 0) {
+        return shapeFeature(
+          'rectangle',
+          'LineString',
+          [position, area.east === 0 ? northWest : southEast],
+          properties
+        )
+      }
+      const northEast = rhumbDestination(
+        southEast,
+        area.orientation,
+        area.north
+      )
+      return shapeFeature(
+        'rectangle',
+        'Polygon',
+        [position, southEast, northEast, northWest, position],
+        properties
+      )
+    }
+    case 'sector':
+      if (area.radius === 0 || area.left >= 360 || area.right >= 360) {
+        return undefined
+      }
+      return shapeFeature(
+        'sector',
+        'Polygon',
+        [
+          position,
+          ...arc(position, area.radius, area.left, area.right),
+          position
+        ],
+        { radius: area.radius, left: area.left, right: area.right }
+      )
+  }
+}
+
+function areaNoticeGeometry(subareas: NoticeSubarea[]) {
   const features: NoticeFeature[] = []
-  const openRings: LonLat[][] = []
-  let anchor: LonLat | undefined // start point for a polyline or polygon
+  // where the relative points of a following polyline or polygon start
+  let anchor: LonLat | undefined
+  // the point feature at `anchor`, which a following polyline or polygon
+  // replaces as its first vertex
   let anchorFeature: NoticeFeature | undefined
-  let open: { shape: string; points: LonLat[] } | undefined
+  // consecutive polyline or polygon sub-areas continue the same line
+  let run:
+    | {
+        shape: 'polyline' | 'polygon'
+        points: LonLat[]
+        replaces?: NoticeFeature
+      }
+    | undefined
+
+  // A polyline needs 2 vertices and a polygon 3. A shorter one is dropped and
+  // the point it starts from stays.
+  const closeRun = () => {
+    if (!run) {
+      return
+    }
+    const { shape, points, replaces } = run
+    run = undefined
+    if (points.length < (shape === 'polygon' ? 3 : 2)) {
+      return
+    }
+    if (replaces) {
+      features.splice(features.indexOf(replaces), 1)
+    }
+    features.push(
+      shape === 'polygon'
+        ? shapeFeature('polygon', 'Polygon', [...points, points[0]!])
+        : shapeFeature('polyline', 'LineString', points)
+    )
+  }
 
   for (const area of subareas) {
-    const position: LonLat | undefined =
-      typeof area.lon === 'number' && typeof area.lat === 'number'
-        ? [area.lon, area.lat]
-        : undefined
-    const continues = open !== undefined && open.shape === area.shape
-    if (!continues) {
-      open = undefined
+    if (run && run.shape !== area.shape) {
+      closeRun()
     }
 
     switch (area.shape) {
       case 'circle':
-        if (!position) break
-        if (area.radius > 0) {
-          const ring = arc(position, area.radius, 0, 360)
-          ring[ring.length - 1] = ring[0]!
-          features.push(
-            shapeFeature('circle', 'Polygon', ring, {
-              center: position,
-              radius: area.radius
-            })
-          )
-          anchorFeature = undefined
+      case 'rectangle':
+      case 'sector': {
+        anchorFeature = undefined
+        // without a position, following relative points have nothing to
+        // start from
+        anchor = subareaPosition(area)
+        if (!anchor) {
+          break
+        }
+        const shape = positionedShape(area, anchor)
+        if (shape) {
+          features.push(shape)
         } else {
-          anchorFeature = pointFeature('point', position)
+          anchorFeature = pointFeature('point', anchor)
           features.push(anchorFeature)
         }
-        anchor = position
-        break
-      case 'rectangle': {
-        if (!position) break
-        const southEast = rhumbDestination(
-          position,
-          90 + area.orientation,
-          area.east
-        )
-        const northWest = rhumbDestination(
-          position,
-          area.orientation,
-          area.north
-        )
-        const properties = {
-          east: area.east,
-          north: area.north,
-          orientation: area.orientation
-        }
-        if (area.east === 0 && area.north === 0) {
-          anchorFeature = pointFeature('point', position)
-          features.push(anchorFeature)
-        } else {
-          anchorFeature = undefined
-          if (area.east === 0 || area.north === 0) {
-            features.push(
-              shapeFeature(
-                'rectangle',
-                'LineString',
-                [position, area.east === 0 ? northWest : southEast],
-                properties
-              )
-            )
-          } else {
-            const northEast = rhumbDestination(
-              southEast,
-              area.orientation,
-              area.north
-            )
-            features.push(
-              shapeFeature(
-                'rectangle',
-                'Polygon',
-                [position, southEast, northEast, northWest, position],
-                properties
-              )
-            )
-          }
-        }
-        anchor = position
         break
       }
-      case 'sector':
-        if (!position) break
-        anchorFeature = undefined
-        if (area.radius > 0) {
-          features.push(
-            shapeFeature(
-              'sector',
-              'Polygon',
-              [
-                position,
-                ...arc(position, area.radius, area.left, area.right),
-                position
-              ],
-              { radius: area.radius, left: area.left, right: area.right }
-            )
-          )
-        } else {
-          features.push(pointFeature('sector', position))
-        }
-        anchor = position
-        break
       case 'polyline':
       case 'polygon': {
-        // consecutive sub-areas of the same shape continue the same line
-        if (!open) {
-          if (!anchor) break
-          if (anchorFeature) {
-            features.splice(features.indexOf(anchorFeature), 1)
-            anchorFeature = undefined
+        if (!run) {
+          if (!anchor) {
+            break
           }
-          open = { shape: area.shape, points: [anchor] }
-          if (area.shape === 'polygon') {
-            openRings.push(open.points)
-            features.push(shapeFeature('polygon', 'Polygon', open.points))
-          } else {
-            features.push(shapeFeature('polyline', 'LineString', open.points))
-          }
+          run = { shape: area.shape, points: [anchor], replaces: anchorFeature }
+          anchorFeature = undefined
         }
-        for (const point of area.points) {
-          anchor = rhumbDestination(anchor!, point.bearing, point.distance)
-          open.points.push(anchor)
+        const points = run.points
+        for (const { bearing, distance } of area.points) {
+          points.push(
+            rhumbDestination(points[points.length - 1]!, bearing, distance)
+          )
         }
+        anchor = points[points.length - 1]
         break
       }
+      case 'text':
+        // ggencoder joins the text sub-areas into `txt`
+        break
     }
   }
-  // a polygon closes from its last point back to point 0
-  openRings.forEach((ring) => ring.push(ring[0]!))
+  closeRun()
 
   return { type: 'FeatureCollection', features }
 }
 
-// The notice carries month/day/hour/minute only. USCG Geographic Notice usage
-// note 2: the start year is next year when it is December now and the notice
-// starts in January, otherwise the current year.
-function noticeStartIso(data: AisDecodeData): string | undefined {
-  const { month, day, hour, minute } = data
-  if ([month, day, hour, minute].some((v) => typeof v !== 'number')) {
+// A notice is in force for at most 262142 minutes (182 days), so a start
+// more than half a year from the receive time is in no nearby year
+const MAX_START_DISTANCE = 183 * 24 * 3600 * 1000
+
+// The notice carries month, day, hour and minute, but no year. Take the year
+// that puts the start nearest to the receive time: a notice received in
+// January may have started in December, and one received in December may
+// start in January.
+function noticeStart(
+  header: NoticeHeader,
+  receiveTime: number
+): number | undefined {
+  const { month, day, hour, minute } = header
+  if (
+    month === undefined ||
+    day === undefined ||
+    hour === undefined ||
+    minute === undefined
+  ) {
     return undefined
   }
-  const now = new Date()
-  const year =
-    now.getUTCMonth() === 11 && month === 1
-      ? now.getUTCFullYear() + 1
-      : now.getUTCFullYear()
-  return new Date(Date.UTC(year, month - 1, day, hour, minute)).toISOString()
+  const receiveYear = new Date(receiveTime).getUTCFullYear()
+  let nearest: number | undefined
+  for (const year of [receiveYear - 1, receiveYear, receiveYear + 1]) {
+    const start: number = Date.UTC(year, month - 1, day, hour, minute)
+    // Date.UTC rolls a day the month does not have over into the next
+    // month, e.g. 31 February into 3 March
+    if (new Date(start).getUTCDate() !== day) {
+      continue
+    }
+    const distance = Math.abs(start - receiveTime)
+    if (
+      distance <= MAX_START_DISTANCE &&
+      (nearest === undefined || distance < Math.abs(nearest - receiveTime))
+    ) {
+      nearest = start
+    }
+  }
+  return nearest
+}
+
+// Bit offset of the message linkage ID, the first notice header field, and
+// the length of the header
+const NOTICE_HEADER_OFFSET: Record<number, number> = { 1: 56, 367: 62 }
+const NOTICE_HEADER_BITS = 55
+
+// ggencoder decodes a notice only when at least one sub-area follows the
+// header, yet a station may cancel a notice with the header alone. Read the
+// fields a cancellation needs with ggencoder's own bit reader.
+function headerOnlyNotice(data: AisDecodeData): NoticeHeader | undefined {
+  const offset = NOTICE_HEADER_OFFSET[data.dac]
+  if (
+    offset === undefined ||
+    data.bitarray.length * 6 < offset + NOTICE_HEADER_BITS
+  ) {
+    return undefined
+  }
+  return {
+    linkId: data.GetInt(offset, 10),
+    type: data.GetInt(offset + 10, 7),
+    duration: data.GetInt(offset + 37, 18)
+  }
+}
+
+// 32-bit FNV-1a, enough to tell apart the few notices one station sends
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
 }
 
 function areaNoticeDelta(
   data: AisDecodeData,
   tags: ParserInput['tags']
-): Delta {
+): Delta | null {
+  let header: NoticeHeader | undefined
+  if (data.valid) {
+    header = {
+      linkId: data.linkid,
+      type: data.noticetype,
+      month: data.month,
+      day: data.day,
+      hour: data.hour,
+      minute: data.minute,
+      duration: data.duration
+    }
+  } else if (data.linkid === undefined) {
+    // ggencoder stopped before the header: no sub-area follows it
+    header = headerOnlyNotice(data)
+  }
+  if (!header) {
+    return null
+  }
+
+  const cancelled =
+    header.type === NOTICE_TYPE_CANCELLATION || header.duration === 0
+  // a header alone describes no area unless it cancels one
+  if (!data.valid && !cancelled) {
+    return null
+  }
+  // without a linkage ID there is no telling which notice is cancelled
+  if (cancelled && header.linkId === 0) {
+    return null
+  }
+
+  const key =
+    header.linkId > 0
+      ? String(header.linkId)
+      : '0-' +
+        fnv1a(
+          JSON.stringify([
+            data.dac,
+            data.version,
+            data.action,
+            header,
+            data.subareas
+          ])
+        )
+
   const notice: Record<string, unknown> = {
-    linkId: data.linkid,
-    type: data.noticetype
+    linkId: header.linkId,
+    type: header.type
   }
   const description =
     typeof data.GetNoticeDescription === 'function'
@@ -426,18 +647,19 @@ function areaNoticeDelta(
   if (description) {
     notice.description = description
   }
-  const start = noticeStartIso(data)
-  if (start) {
-    notice.start = start
-    if (typeof data.duration === 'number' && data.duration > 0) {
-      notice.end = new Date(
-        Date.parse(start) + data.duration * 60000
-      ).toISOString()
+  if (!cancelled) {
+    // the tag block time keeps replayed logs on their recorded dates
+    const receiveTime =
+      tags.timestamp !== undefined ? Date.parse(tags.timestamp) : Date.now()
+    const start = noticeStart(header, receiveTime)
+    if (start !== undefined) {
+      notice.start = new Date(start).toISOString()
+      if (header.duration !== undefined) {
+        notice.end = new Date(start + header.duration * 60000).toISOString()
+      }
     }
   }
-  if (data.duration === 0 || data.noticetype === 126) {
-    notice.cancelled = true
-  }
+  notice.cancelled = cancelled
   if (typeof data.version === 'number') {
     notice.version = data.version
   }
@@ -447,10 +669,10 @@ function areaNoticeDelta(
   if (data.txt) {
     notice.text = data.txt
   }
-  notice.geometry = areaNoticeGeometry(data.subareas)
+  notice.geometry = cancelled ? null : areaNoticeGeometry(data.subareas)
 
   return {
-    context: `areas.urn:mrn:imo:mmsi:${data.mmsikey}`,
+    context: `areas.urn:mrn:imo:mmsi:${data.mmsi}:${key}`,
     updates: [
       {
         source: tags.source,
@@ -477,12 +699,14 @@ const VDM: HookFn = function (
   const data = new AisDecode(sentence, session) as unknown as AisDecodeData
   const values: DeltaValue[] = []
 
-  if (data.valid === false) {
-    return null
+  // ahead of the validity check: ggencoder does not count a header-only
+  // cancellation as valid
+  if (isAreaNotice(data)) {
+    return areaNoticeDelta(data, tags)
   }
 
-  if (data.aistype === 8 && data.fid === 22 && Array.isArray(data.subareas)) {
-    return areaNoticeDelta(data, tags)
+  if (data.valid === false) {
+    return null
   }
 
   if (data.mmsi) {
