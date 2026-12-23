@@ -79,6 +79,19 @@ const msgTypeToPrefix: Record<number, string> = {
   24: 'vessels.'
 }
 
+const BASE_STATION_REPORT = 4
+const UTC_DATE_RESPONSE = 11
+
+// ITU-R M.585 numbers coast stations 00MIDxxxx.
+const COAST_STATION_MMSI = /^00\d{7}$/
+
+// A UTC/date response has the layout of a base station report, but ships send
+// it too, so only the MMSI tells which kind of station it came from.
+const effectiveMsgType = (aistype: number, mmsi: unknown): number =>
+  aistype === UTC_DATE_RESPONSE && COAST_STATION_MMSI.test(String(mmsi))
+    ? BASE_STATION_REPORT
+    : aistype
+
 const specialManeuverMapping: Record<number, string> = {
   0: 'not available',
   1: 'not engaged',
@@ -350,8 +363,10 @@ const VDM: HookFn = function (
     })
   }
 
-  if (data.aistype) {
-    const aisClass = msgTypeToTransmitterClass[data.aistype]
+  const msgType = effectiveMsgType(data.aistype, data.mmsi)
+
+  if (msgType) {
+    const aisClass = msgTypeToTransmitterClass[msgType]
     if (aisClass) {
       values.push({
         path: 'sensors.ais.class',
@@ -371,7 +386,7 @@ const VDM: HookFn = function (
     })
   }
 
-  let contextPrefix = msgTypeToPrefix[data.aistype] || 'vessels.'
+  let contextPrefix = msgTypeToPrefix[msgType] || 'vessels.'
 
   if (data.aidtype) {
     contextPrefix = 'atons.'
