@@ -277,6 +277,18 @@ describe('VDM', function () {
     delta.updates[0]!.values[2]!.value.should.equal(3.049090203930291)
   })
 
+  it('SART, MOB and EPIRB devices are placed under sar', () => {
+    const beacons: Record<string, string> = {
+      '970611234': '!AIVDM,1,1,,A,1>MaJ8fP01QkGThRM?04lgvt0000,0*2C\n',
+      '972611234': '!AIVDM,1,1,,A,1>OSN`fP01QkGThRM?04lgvt0000,0*40\n',
+      '974611234': '!AIVDM,1,1,,A,1>QMS8fP01QkGThRM?04lgvt0000,0*05\n'
+    }
+    for (const [mmsi, sentence] of Object.entries(beacons)) {
+      const delta = new Parser().parse(sentence) as any
+      delta.context.should.equal(`sar.urn:mrn:imo:mmsi:${mmsi}`)
+    }
+  })
+
   it('Base station (type 4) is placed under atons context, not vessels', () => {
     const delta = new Parser().parse(
       '!AIVDM,1,1,,A,403OviQuMGCqWrRO9>E6fE700@GO,0*4D\n'
