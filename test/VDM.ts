@@ -277,11 +277,11 @@ describe('VDM', function () {
     delta.updates[0]!.values[2]!.value.should.equal(3.049090203930291)
   })
 
-  it('Base station (type 4) is placed under atons context, not vessels', () => {
+  it('Base station (type 4) is placed under shore.basestations, not vessels or atons', () => {
     const delta = new Parser().parse(
       '!AIVDM,1,1,,A,403OviQuMGCqWrRO9>E6fE700@GO,0*4D\n'
     ) as any
-    delta.context.should.equal('atons.urn:mrn:imo:mmsi:003669702')
+    delta.context.should.equal('shore.basestations.urn:mrn:imo:mmsi:003669702')
     delta.updates[0]!.values.find(
       (pathValue: any) => pathValue.path === 'sensors.ais.class'
     )!.value.should.equal('BASE')
@@ -297,7 +297,7 @@ describe('VDM', function () {
     const delta = new Parser().parse(
       '!AIVDM,1,1,,A,;028j9Qvc;VdDOo@=FE8vHi00000,0*7C\n'
     ) as any
-    delta.context.should.equal('atons.urn:mrn:imo:mmsi:002241062')
+    delta.context.should.equal('shore.basestations.urn:mrn:imo:mmsi:002241062')
     delta.updates[0]!.values.should.deep.include({
       path: 'sensors.ais.class',
       value: 'BASE'
