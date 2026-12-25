@@ -293,6 +293,31 @@ describe('VDM', function () {
     )!.value.latitude.should.equal(36.883766666666666)
   })
 
+  it('UTC/date response (type 11) from a coast station is a base station', () => {
+    const delta = new Parser().parse(
+      '!AIVDM,1,1,,A,;028j9Qvc;VdDOo@=FE8vHi00000,0*7C\n'
+    ) as any
+    delta.context.should.equal('atons.urn:mrn:imo:mmsi:002241062')
+    delta.updates[0]!.values.should.deep.include({
+      path: 'sensors.ais.class',
+      value: 'BASE'
+    })
+    delta.updates[0]!.values.should.deep.include({
+      path: 'navigation.position',
+      value: { longitude: -1.910755, latitude: 36.945231666666665 }
+    })
+  })
+
+  it('UTC/date response (type 11) from a ship stays under vessels', () => {
+    const delta = new Parser().parse(
+      '!AIVDM,1,1,,A,;3EfFn1vc;VdDOo@=FE8vHi00000,0*4D\n'
+    ) as any
+    delta.context.should.equal('vessels.urn:mrn:imo:mmsi:224106200')
+    delta.updates[0]!.values.some(
+      (pathValue: any) => pathValue.path === 'sensors.ais.class'
+    ).should.equal(false)
+  })
+
   it('class B position report with non-AI talker', () => {
     const delta = new Parser().parse(
       '!BSVDM,1,1,,A,B6CdCm0t3`tba35f@V9faHi7kP06,0*41\n'
