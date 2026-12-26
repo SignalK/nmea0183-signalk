@@ -62,15 +62,14 @@ const msgTypeToTransmitterClass: Record<number, string> = {
 }
 
 // AIS Base Stations (type 4) aren't vessels — they are fixed shore-based
-// stations that broadcast position + UTC time. Route them to `atons.` so
-// clients don't display them as vessels. There isn't a dedicated context in
-// the Signal K spec for base stations, and atons is consistent with how other
-// non-vessel AIS targets are handled.
+// stations that broadcast position + UTC time. The Signal K schema has no
+// context for them, so use the one n2k-signalk uses for the same report
+// (PGN 129793). `atons.` would have consumers treat them as aids to navigation.
 const msgTypeToPrefix: Record<number, string> = {
   1: 'vessels.',
   2: 'vessels.',
   3: 'vessels.',
-  4: 'atons.',
+  4: 'shore.basestations.',
   5: 'vessels.',
   9: 'aircraft.',
   18: 'vessels.',
@@ -82,6 +81,19 @@ const msgTypeToPrefix: Record<number, string> = {
 // ITU-R M.585 numbers SART, MOB and EPIRB devices 97xxxxxxx; Signal K keeps
 // them under `sar` rather than `vessels`.
 const SAR_MMSI = /^97\d{7}$/
+
+const BASE_STATION_REPORT = 4
+const UTC_DATE_RESPONSE = 11
+
+// ITU-R M.585 numbers coast stations 00MIDxxxx.
+const COAST_STATION_MMSI = /^00\d{7}$/
+
+// A UTC/date response has the layout of a base station report, but ships send
+// it too, so only the MMSI tells which kind of station it came from.
+const effectiveMsgType = (aistype: number, mmsi: unknown): number =>
+  aistype === UTC_DATE_RESPONSE && COAST_STATION_MMSI.test(String(mmsi))
+    ? BASE_STATION_REPORT
+    : aistype
 
 const specialManeuverMapping: Record<number, string> = {
   0: 'not available',
@@ -354,8 +366,10 @@ const VDM: HookFn = function (
     })
   }
 
-  if (data.aistype) {
-    const aisClass = msgTypeToTransmitterClass[data.aistype]
+  const msgType = effectiveMsgType(data.aistype, data.mmsi)
+
+  if (msgType) {
+    const aisClass = msgTypeToTransmitterClass[msgType]
     if (aisClass) {
       values.push({
         path: 'sensors.ais.class',
@@ -375,7 +389,7 @@ const VDM: HookFn = function (
     })
   }
 
-  let contextPrefix = msgTypeToPrefix[data.aistype] || 'vessels.'
+  let contextPrefix = msgTypeToPrefix[msgType] || 'vessels.'
   if (contextPrefix === 'vessels.' && SAR_MMSI.test(String(data.mmsi))) {
     contextPrefix = 'sar.'
   }

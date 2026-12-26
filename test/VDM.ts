@@ -289,11 +289,11 @@ describe('VDM', function () {
     }
   })
 
-  it('Base station (type 4) is placed under atons context, not vessels', () => {
+  it('Base station (type 4) is placed under shore.basestations, not vessels or atons', () => {
     const delta = new Parser().parse(
       '!AIVDM,1,1,,A,403OviQuMGCqWrRO9>E6fE700@GO,0*4D\n'
     ) as any
-    delta.context.should.equal('atons.urn:mrn:imo:mmsi:003669702')
+    delta.context.should.equal('shore.basestations.urn:mrn:imo:mmsi:003669702')
     delta.updates[0]!.values.find(
       (pathValue: any) => pathValue.path === 'sensors.ais.class'
     )!.value.should.equal('BASE')
@@ -303,6 +303,31 @@ describe('VDM', function () {
     delta.updates[0]!.values.find(
       (pathValue: any) => pathValue.path === 'navigation.position'
     )!.value.latitude.should.equal(36.883766666666666)
+  })
+
+  it('UTC/date response (type 11) from a coast station is a base station', () => {
+    const delta = new Parser().parse(
+      '!AIVDM,1,1,,A,;028j9Qvc;VdDOo@=FE8vHi00000,0*7C\n'
+    ) as any
+    delta.context.should.equal('shore.basestations.urn:mrn:imo:mmsi:002241062')
+    delta.updates[0]!.values.should.deep.include({
+      path: 'sensors.ais.class',
+      value: 'BASE'
+    })
+    delta.updates[0]!.values.should.deep.include({
+      path: 'navigation.position',
+      value: { longitude: -1.910755, latitude: 36.945231666666665 }
+    })
+  })
+
+  it('UTC/date response (type 11) from a ship stays under vessels', () => {
+    const delta = new Parser().parse(
+      '!AIVDM,1,1,,A,;3EfFn1vc;VdDOo@=FE8vHi00000,0*4D\n'
+    ) as any
+    delta.context.should.equal('vessels.urn:mrn:imo:mmsi:224106200')
+    delta.updates[0]!.values.some(
+      (pathValue: any) => pathValue.path === 'sensors.ais.class'
+    ).should.equal(false)
   })
 
   it('class B position report with non-AI talker', () => {
