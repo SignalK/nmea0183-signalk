@@ -78,6 +78,10 @@ const msgTypeToPrefix: Record<number, string> = {
   24: 'vessels.'
 }
 
+// ITU-R M.585 numbers SART, MOB and EPIRB devices 97xxxxxxx; Signal K keeps
+// them under `sar` rather than `vessels`.
+const SAR_MMSI = /^97\d{7}$/
+
 const BASE_STATION_REPORT = 4
 const UTC_DATE_RESPONSE = 11
 
@@ -386,6 +390,9 @@ const VDM: HookFn = function (
   }
 
   let contextPrefix = msgTypeToPrefix[msgType] || 'vessels.'
+  if (contextPrefix === 'vessels.' && SAR_MMSI.test(String(data.mmsi))) {
+    contextPrefix = 'sar.'
+  }
 
   if (data.aidtype) {
     contextPrefix = 'atons.'
