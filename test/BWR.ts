@@ -30,11 +30,11 @@ describe('BWR', () => {
     delta.should.be.an('object')
     delta.updates[0]!.values.should.deep.equal([
       {
-        path: 'navigation.courseRhumbline.bearingTrackTrue',
+        path: 'navigation.courseRhumbline.nextPoint.bearingTrue',
         value: 0.9058258819918839
       },
       {
-        path: 'navigation.courseRhumbline.bearingTrackMagnetic',
+        path: 'navigation.courseRhumbline.nextPoint.bearingMagnetic',
         value: 0.5515240437561374
       },
       {
@@ -54,9 +54,9 @@ describe('BWR', () => {
   it("Doesn't choke on an empty sentence", () => {
     const delta = new Parser().parse('$GPBWR,,,,,,,,,,,,*50') as any
     delta.updates[0]!.values.should.deep.equal([
-      { path: 'navigation.courseRhumbline.bearingTrackTrue', value: null },
+      { path: 'navigation.courseRhumbline.nextPoint.bearingTrue', value: null },
       {
-        path: 'navigation.courseRhumbline.bearingTrackMagnetic',
+        path: 'navigation.courseRhumbline.nextPoint.bearingMagnetic',
         value: null
       },
       {
@@ -78,8 +78,11 @@ describe('BWR', () => {
     const map = Object.fromEntries(
       delta.updates[0]!.values.map((v: any) => [v.path, v.value])
     )
-    should.equal(map['navigation.courseRhumbline.bearingTrackTrue'], null)
-    should.equal(map['navigation.courseRhumbline.bearingTrackMagnetic'], null)
+    should.equal(map['navigation.courseRhumbline.nextPoint.bearingTrue'], null)
+    should.equal(
+      map['navigation.courseRhumbline.nextPoint.bearingMagnetic'],
+      null
+    )
     should.equal(map['navigation.courseRhumbline.nextPoint.distance'], null)
     should.equal(map['navigation.courseRhumbline.nextPoint.position'], null)
   })
@@ -91,10 +94,10 @@ describe('BWR', () => {
     const map = Object.fromEntries(
       delta.updates[0]!.values.map((v: any) => [v.path, v.value])
     )
-    map['navigation.courseRhumbline.bearingTrackTrue'].should.equal(
+    map['navigation.courseRhumbline.nextPoint.bearingTrue'].should.equal(
       0.9058258819918839
     )
-    map['navigation.courseRhumbline.bearingTrackMagnetic'].should.equal(
+    map['navigation.courseRhumbline.nextPoint.bearingMagnetic'].should.equal(
       0.5515240437561374
     )
     map['navigation.courseRhumbline.nextPoint.distance'].should.equal(
@@ -118,13 +121,37 @@ describe('BWR', () => {
       .value.should.be.closeTo(22100, 0.5)
     values
       .find(
-        (v: any) => v.path === 'navigation.courseRhumbline.bearingTrackMagnetic'
+        (v: any) =>
+          v.path === 'navigation.courseRhumbline.nextPoint.bearingMagnetic'
       )!
       .value.should.be.closeTo(2.0856684566094437, 0.000001)
     values
       .find(
-        (v: any) => v.path === 'navigation.courseRhumbline.bearingTrackTrue'
+        (v: any) =>
+          v.path === 'navigation.courseRhumbline.nextPoint.bearingTrue'
       )!
       .value.should.be.closeTo(2.2602013818487277, 0.000001)
+  })
+
+  it('Leaves the track bearing of BOD alone when the vessel is off track', () => {
+    // Leg due north, vessel 1 nm east of it and 5 nm short of the waypoint:
+    // the track still bears 000, the waypoint bears 348.7 from the vessel.
+    const parser = new Parser()
+    const state: Record<string, unknown> = {}
+    ;[
+      '$GPBOD,000.0,T,350.0,M,DEST,START*07',
+      '$GPBWR,120000,5010.00,N,00500.00,W,348.7,T,338.7,M,005.1,N,DEST*07'
+    ].forEach((sentence) => {
+      const delta = parser.parse(sentence) as any
+      delta.updates[0]!.values.forEach((v: any) => {
+        state[v.path] = v.value
+      })
+    })
+    const course = 'navigation.courseRhumbline'
+    const deg = (path: string) => ((state[path] as number) * 180) / Math.PI
+    deg(`${course}.bearingTrackTrue`).should.be.closeTo(0, 1e-6)
+    deg(`${course}.bearingTrackMagnetic`).should.be.closeTo(350, 1e-6)
+    deg(`${course}.nextPoint.bearingTrue`).should.be.closeTo(348.7, 1e-6)
+    deg(`${course}.nextPoint.bearingMagnetic`).should.be.closeTo(338.7, 1e-6)
   })
 })
