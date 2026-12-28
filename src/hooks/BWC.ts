@@ -93,7 +93,7 @@ const BWC: HookFn = function (
     const bearing = utils.transformOrNull(parts[5]!, 'deg', 'rad')
     if (bearing !== null) {
       values.push({
-        path: 'navigation.courseGreatCircle.bearingTrackTrue',
+        path: 'navigation.courseGreatCircle.nextPoint.bearingTrue',
         value: bearing
       })
     }
@@ -102,7 +102,7 @@ const BWC: HookFn = function (
     const bearing = utils.transformOrNull(parts[7]!, 'deg', 'rad')
     if (bearing !== null) {
       values.push({
-        path: 'navigation.courseGreatCircle.bearingTrackMagnetic',
+        path: 'navigation.courseGreatCircle.nextPoint.bearingMagnetic',
         value: bearing
       })
     }

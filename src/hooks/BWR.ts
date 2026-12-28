@@ -83,11 +83,11 @@ const BWR: HookFn = function (
         source: tags.source,
         values: [
           {
-            path: 'navigation.courseRhumbline.bearingTrackTrue',
+            path: 'navigation.courseRhumbline.nextPoint.bearingTrue',
             value: bearingToWaypoint['True'] ?? null
           },
           {
-            path: 'navigation.courseRhumbline.bearingTrackMagnetic',
+            path: 'navigation.courseRhumbline.nextPoint.bearingMagnetic',
             value: bearingToWaypoint['Magnetic'] ?? null
           },
           {
