@@ -41,11 +41,11 @@ describe('BWC', () => {
         value: 2407.6000020320143
       },
       {
-        path: 'navigation.courseGreatCircle.bearingTrackTrue',
+        path: 'navigation.courseGreatCircle.nextPoint.bearingTrue',
         value: 0.9058258819918839
       },
       {
-        path: 'navigation.courseGreatCircle.bearingTrackMagnetic',
+        path: 'navigation.courseGreatCircle.nextPoint.bearingMagnetic',
         value: 0.5515240437561374
       }
     ])
@@ -69,11 +69,11 @@ describe('BWC', () => {
         value: 40929.20003454424
       },
       {
-        path: 'navigation.courseGreatCircle.bearingTrackTrue',
+        path: 'navigation.courseGreatCircle.nextPoint.bearingTrue',
         value: 2.0856684566094437
       },
       {
-        path: 'navigation.courseGreatCircle.bearingTrackMagnetic',
+        path: 'navigation.courseGreatCircle.nextPoint.bearingMagnetic',
         value: 2.2602013818487277
       }
     ])
@@ -141,25 +141,29 @@ describe('BWC', () => {
     })
   })
 
-  it('Skips bearingTrackTrue when parts[6] is not "T"', () => {
+  it('Skips nextPoint.bearingTrue when parts[6] is not "T"', () => {
     // parts[6]='', so no True bearing emitted
     const delta = new Parser().parse(
       '$GPBWC,225444,4917.24,N,12309.57,W,051.9,,031.6,M,001.3,N,004*7D'
     ) as any
     const paths = delta.updates[0]!.values.map((v: any) => v.path)
-    paths.should.not.include('navigation.courseGreatCircle.bearingTrackTrue')
-    paths.should.include('navigation.courseGreatCircle.bearingTrackMagnetic')
+    paths.should.not.include(
+      'navigation.courseGreatCircle.nextPoint.bearingTrue'
+    )
+    paths.should.include(
+      'navigation.courseGreatCircle.nextPoint.bearingMagnetic'
+    )
   })
 
-  it('Skips bearingTrackMagnetic when parts[8] is not "M"', () => {
+  it('Skips nextPoint.bearingMagnetic when parts[8] is not "M"', () => {
     const delta = new Parser().parse(
       '$GPBWC,225444,4917.24,N,12309.57,W,051.9,T,031.6,,001.3,N,004*64'
     ) as any
     const paths = delta.updates[0]!.values.map((v: any) => v.path)
     paths.should.not.include(
-      'navigation.courseGreatCircle.bearingTrackMagnetic'
+      'navigation.courseGreatCircle.nextPoint.bearingMagnetic'
     )
-    paths.should.include('navigation.courseGreatCircle.bearingTrackTrue')
+    paths.should.include('navigation.courseGreatCircle.nextPoint.bearingTrue')
   })
 
   it('Skips distance when parts[9] or parts[10] is empty', () => {
