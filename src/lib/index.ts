@@ -20,6 +20,7 @@ import * as utils from '@signalk/nmea0183-utilities'
 import getTagBlock from './getTagBlock'
 import transformSource from './transformSource'
 import defaultHooks from '../hooks'
+import { createXdrHook } from '../hooks/XDR'
 import type {
   Delta,
   HookFn,
@@ -74,6 +75,9 @@ class Parser {
     this.author = pkg.author
     this.license = pkg.license
     this.hooks = { ...defaultHooks }
+    if (resolved.xdrDefinitions !== undefined) {
+      this.hooks.XDR = createXdrHook(resolved.xdrDefinitions)
+    }
 
     if (resolved.onPropertyValues) {
       resolved.onPropertyValues(

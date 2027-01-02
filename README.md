@@ -49,6 +49,7 @@
 - [VWR - Relative Wind Speed and Angle](https://gpsd.gitlab.io/gpsd/NMEA.html#_vwr_relative_wind_speed_and_angle)
 - [VWT - True Wind Angle and Speed](https://lists.nongnu.org/archive/html/gpsd-dev/2012-04/msg00048.html)
 - [ZDA - UTC day, month, and year, and local time zone offset](https://gpsd.gitlab.io/gpsd/NMEA.html#_zda_time_amp_date_utc_day_month_year_and_local_time_zone)
+- XDR - Transducer Measurement (requires `xdrDefinitions`, see below)
 - [XTE - Cross-track Error](https://www.tronico.fi/OH6NT/docs/NMEA0183.pdf)
 - [ZDA - UTC day, month, and year, and local time zone offset](http://www.trimble.com/oem_receiverhelp/v4.44/en/NMEA-0183messages_ZDA.html)
 - [Custom Sentences](#custom-sentences)
@@ -73,6 +74,32 @@ import type {
   ParserSession,
   Delta
 } from '@signalk/nmea0183-signalk'
+```
+
+### XDR sentences
+
+XDR transducer names and units are manufacturer-specific, so there is no built-in mapping. Inject definitions via the parser options, keyed by transducer name and unit; the emitted value is `raw * scale + offset` (use these for SI conversion). Quadruplets without a matching definition are ignored, and without definitions XDR sentences produce no delta.
+
+`unit` is required in each definition; use `unit: ''` for a transducer whose unit field is empty (an omitted unit is a construction-time `TypeError`, not a wildcard). The transducer type field is not part of the key, so definitions match on name+unit regardless of type. Duplicate name+unit definitions, blank or non-string `name`/`path`, and non-finite `scale`/`offset` also throw a `TypeError` at construction; definitions are copied, so mutating them afterwards has no effect.
+
+A defined transducer with an empty value field emits `value: null` (sensor present, reading unavailable). Malformed values are skipped without discarding valid quadruplets in the same sentence: values must be plain decimal numbers, so whitespace-only, hex (`0x10`), trailing-junk and overflow-to-`Infinity` readings never fabricate a value. If one sentence repeats a path, both values are emitted in sentence order, so the last one wins downstream.
+
+```javascript
+const parser = new Parser({
+  xdrDefinitions: [
+    {
+      name: 'ENV_OUTSIDE_T',
+      unit: 'C',
+      path: 'environment.outside.temperature',
+      offset: 273.15
+    },
+    {
+      name: 'ENV_ATMOS_P',
+      unit: 'P',
+      path: 'environment.outside.pressure'
+    }
+  ]
+})
 ```
 
 ## Usage

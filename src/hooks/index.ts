@@ -48,6 +48,7 @@ import VWR from './VWR'
 import VWT from './VWT'
 import ZDA from './ZDA'
 import XTE from './XTE'
+import XDR from './XDR'
 import BOD from './BOD'
 import BWC from './BWC'
 import BWR from './BWR'
@@ -94,6 +95,7 @@ const hooks: Record<string, HookFn> = {
   VWT,
   ZDA,
   XTE,
+  XDR,
   BOD,
   BWC,
   BWR,
