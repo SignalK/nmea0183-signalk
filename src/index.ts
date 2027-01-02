@@ -29,7 +29,8 @@ export type {
   Delta,
   DeltaUpdate,
   DeltaValue,
-  CustomSentenceParserEntry
+  CustomSentenceParserEntry,
+  XdrDefinition
 } from './types'
 
 // CommonJS compatibility: allow both `require('...')` (constructor) and
